@@ -15,6 +15,14 @@ const firebaseConfig = {
   measurementId:     import.meta.env.VITE_FIREBASE_MEASUREMENT_ID,
 }
 
+// Validate config to warn developer
+if (typeof window !== 'undefined' && (!firebaseConfig.apiKey || !firebaseConfig.projectId)) {
+  console.warn(
+    "🚨 CRISISBRIDGE CONFIG ERROR: Firebase environment variables are missing!\n" +
+    "Please go to your Vercel Dashboard -> Settings -> Environment Variables, and add your VITE_FIREBASE_* variables."
+  )
+}
+
 const app = initializeApp(firebaseConfig)
 
 // Analytics (only in browser environment)
