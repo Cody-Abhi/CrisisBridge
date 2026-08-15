@@ -1,0 +1,42 @@
+{
+  "rules": {
+    "users": {
+      "$userId": {
+        ".read": "auth != null && auth.uid == $userId",
+        ".write": false
+      }
+    },
+    "active_incidents": {
+      "$incidentId": {
+        ".read": "auth != null",
+        ".write": false
+      }
+    },
+    "sos": {
+      "$hotelCode": {
+        ".read": "auth != null && (root.child('users/' + auth.uid + '/role').val() == 'admin' || root.child('users/' + auth.uid + '/role').val() == 'staff' || root.child('users/' + auth.uid + '/hotelCode').val() == $hotelCode)",
+        "$roomNumber": {
+          ".read": "auth != null && (root.child('users/' + auth.uid + '/role').val() == 'admin' || root.child('users/' + auth.uid + '/role').val() == 'staff' || (root.child('users/' + auth.uid + '/hotelCode').val() == $hotelCode && root.child('users/' + auth.uid + '/roomNumber').val() == $roomNumber))",
+          ".write": false
+        }
+      }
+    },
+    "chats": {
+      "$channelId": {
+        ".read": "auth != null && (root.child('users/' + auth.uid + '/role').val() == 'admin' || (root.child('users/' + auth.uid + '/role').val() == 'staff' && 'staff_' + root.child('users/' + auth.uid + '/hotelCode').val() == $channelId) || (root.child('active_incidents/' + $channelId).exists() && (root.child('active_incidents/' + $channelId + '/guestId').val() == auth.uid || root.child('active_incidents/' + $channelId + '/assignedStaffId').val() == auth.uid || (root.child('users/' + auth.uid + '/role').val() == 'staff' && root.child('users/' + auth.uid + '/hotelCode').val() == root.child('active_incidents/' + $channelId + '/hotelCode').val()))))",
+        ".write": "auth != null && (root.child('users/' + auth.uid + '/role').val() == 'admin' || (root.child('users/' + auth.uid + '/role').val() == 'staff' && 'staff_' + root.child('users/' + auth.uid + '/hotelCode').val() == $channelId) || (root.child('active_incidents/' + $channelId).exists() && (root.child('active_incidents/' + $channelId + '/guestId').val() == auth.uid || root.child('active_incidents/' + $channelId + '/assignedStaffId').val() == auth.uid || (root.child('users/' + auth.uid + '/role').val() == 'staff' && root.child('users/' + auth.uid + '/hotelCode').val() == root.child('active_incidents/' + $channelId + '/hotelCode').val()))))"
+      }
+    },
+    "staff_presence": {
+      "$hotelCode": {
+        ".read": "auth != null",
+        "$staffId": {
+          ".read": "auth != null",
+          ".write": "auth != null && auth.uid == $staffId"
+        }
+      }
+    },
+    ".read": false,
+    ".write": false
+  }
+}

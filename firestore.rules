@@ -1,0 +1,105 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ── Helper Functions ──────────────────────────────────────────────────
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && getUserData().role == 'admin';
+    }
+
+    // ── Collection Rules ──────────────────────────────────────────────────
+
+    match /users/{userId} {
+      allow read: if isAuthenticated() && (
+        request.auth.uid == userId || 
+        getUserData().role == 'admin' || 
+        (getUserData().role == 'staff' && resource.data.role == 'staff' && getUserData().staffProfile.hotelCode == resource.data.staffProfile.hotelCode)
+      );
+
+      allow create: if isAuthenticated() && request.auth.uid == userId && (
+        // guest creation rules
+        (request.resource.data.role == 'guest' && 
+         request.resource.data.guestProfile.isCurrentlyStaying == false) ||
+        // staff creation rules
+        (request.resource.data.role == 'staff' && 
+         request.resource.data.staffProfile.isApproved == false && 
+         request.resource.data.staffProfile.isOnDuty == false) ||
+        // admin creation rules
+        (request.resource.data.role == 'admin' && 
+         request.resource.data.adminProfile.isHotelRegistered == false)
+      );
+
+      allow update: if isAuthenticated() && (
+        // A user can update their own profile, but cannot change critical fields
+        (request.auth.uid == userId && 
+         request.resource.data.role == resource.data.role && 
+         (resource.data.role == 'staff' ? (
+           // Staff can toggle isOnDuty but cannot change isApproved, hotelCode, designation, activeIncidents
+           request.resource.data.staffProfile.isApproved == resource.data.staffProfile.isApproved &&
+           request.resource.data.staffProfile.hotelCode == resource.data.staffProfile.hotelCode &&
+           request.resource.data.staffProfile.designation == resource.data.staffProfile.designation &&
+           request.resource.data.staffProfile.activeIncidents == resource.data.staffProfile.activeIncidents
+         ) : true) &&
+         (resource.data.role == 'guest' ? (
+           // Guest cannot toggle check-in status, hotelCode, roomNumber, or stayHistory directly
+           request.resource.data.guestProfile.isCurrentlyStaying == resource.data.guestProfile.isCurrentlyStaying &&
+           request.resource.data.guestProfile.currentHotelCode == resource.data.guestProfile.currentHotelCode &&
+           request.resource.data.guestProfile.currentRoomNumber == resource.data.guestProfile.currentRoomNumber &&
+           request.resource.data.guestProfile.stayHistory == resource.data.guestProfile.stayHistory
+         ) : true) &&
+         (resource.data.role == 'admin' ? (
+           // Admin cannot change hotel registration status directly
+           request.resource.data.adminProfile.isHotelRegistered == resource.data.adminProfile.isHotelRegistered &&
+           request.resource.data.adminProfile.hotelCode == resource.data.adminProfile.hotelCode
+         ) : true)
+        ) ||
+        // Admin of the same hotel can update staff doc for approval (fallback)
+        (isAdmin() && resource.data.role == 'staff' && resource.data.staffProfile.hotelCode == getUserData().adminProfile.hotelCode)
+      );
+
+      allow delete: if false;
+    }
+
+    match /hotels/{hotelCode} {
+      allow read: if isAuthenticated();
+      allow write: if false; // All creation/updates must go through registerHotel Cloud Function
+    }
+
+    match /incidents/{incidentId} {
+      allow read: if isAuthenticated() && (
+        (getUserData().role == 'admin' && getUserData().adminProfile.hotelCode == resource.data.hotelCode) ||
+        (getUserData().role == 'staff' && getUserData().staffProfile.hotelCode == resource.data.hotelCode) ||
+        (getUserData().role == 'guest' && resource.data.guest.userId == request.auth.uid)
+      );
+      allow write: if false; // All updates must go through lifecycle Cloud Functions
+    }
+
+    match /staff_requests/{requestId} {
+      allow read: if isAuthenticated() && (
+        request.auth.uid == requestId ||
+        (getUserData().role == 'admin' && getUserData().adminProfile.hotelCode == resource.data.hotelCode)
+      );
+      allow create: if isAuthenticated() && 
+                    request.auth.uid == requestId && 
+                    request.resource.data.staffId == request.auth.uid && 
+                    request.resource.data.status == 'pending';
+      allow update, delete: if false; // Managed by approveStaff/rejectStaff/revokeStaff Cloud Functions
+    }
+
+    match /chats/{channelId} {
+      allow read, write: if false; // Chats are handled in RTDB, not Firestore
+      match /messages/{messageId} {
+        allow read, write: if false;
+      }
+    }
+  }
+}
