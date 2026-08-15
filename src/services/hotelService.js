@@ -1,9 +1,8 @@
 // src/services/hotelService.js
-// Hotel configuration checks and guest stay management (check-in/check-out)
+// Hotel configuration checks and guest stay management (check-in/check-out) using direct Firestore client writes
 
-import { doc, getDoc } from 'firebase/firestore'
-import { db, functions } from '../firebase/config'
-import { httpsCallable } from 'firebase/functions'
+import { doc, getDoc, updateDoc, serverTimestamp, arrayUnion } from 'firebase/firestore'
+import { db } from '../firebase/config'
 
 /**
  * Validate that a hotel code exists in Firestore.
@@ -23,22 +22,43 @@ export const validateHotelCode = async (hotelCode) => {
 
 /**
  * Register a guest as currently staying.
- * Invokes the secure checkInGuest Cloud Function to validate the hotel and room.
+ * Direct Firestore update.
  */
 export const checkInGuest = async (uid, { hotelCode, hotelName, roomNumber, guestCount }) => {
-  const checkInGuestFn = httpsCallable(functions, 'checkInGuest')
-  await checkInGuestFn({
-    hotelCode,
-    roomNumber,
-    guestCount
+  const userRef = doc(db, 'users', uid)
+  await updateDoc(userRef, {
+    'guestProfile.isCurrentlyStaying': true,
+    'guestProfile.currentHotelCode': hotelCode.toUpperCase(),
+    'guestProfile.currentHotelName': hotelName,
+    'guestProfile.currentRoomNumber': roomNumber,
+    'guestProfile.numberOfGuests': parseInt(guestCount),
+    'guestProfile.checkInTime': serverTimestamp()
   })
 }
 
 /**
  * Check the guest out.
- * Invokes the secure checkOutGuest Cloud Function to finalize stay history.
+ * Direct Firestore update.
  */
 export const checkOutGuest = async (uid) => {
-  const checkOutGuestFn = httpsCallable(functions, 'checkOutGuest')
-  await checkOutGuestFn()
+  const userRef = doc(db, 'users', uid)
+  const userSnap = await getDoc(userRef)
+  if (userSnap.exists()) {
+    const data = userSnap.data()
+    const gp = data.guestProfile || {}
+    const currentStay = {
+      hotelCode: gp.currentHotelCode || '',
+      hotelName: gp.currentHotelName || '',
+      roomNumber: gp.currentRoomNumber || '',
+      checkInTime: gp.checkInTime || null,
+      checkOutTime: serverTimestamp()
+    }
+    await updateDoc(userRef, {
+      'guestProfile.isCurrentlyStaying': false,
+      'guestProfile.currentHotelCode': null,
+      'guestProfile.currentHotelName': null,
+      'guestProfile.currentRoomNumber': null,
+      'guestProfile.stayHistory': arrayUnion(currentStay)
+    })
+  }
 }

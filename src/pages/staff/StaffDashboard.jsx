@@ -1,10 +1,9 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../contexts/AuthContext'
-import { db, rtdb, functions } from '../../firebase/config'
+import { db, rtdb } from '../../firebase/config'
 import { doc, getDoc, updateDoc, serverTimestamp, arrayUnion, arrayRemove, collection, query, where, getDocs } from 'firebase/firestore'
 import { ref, set, onValue, off, update, push, remove, onDisconnect } from 'firebase/database'
-import { httpsCallable } from 'firebase/functions'
 import { getEmergency } from '../../utils/emergencyHelpers'
 import { timeAgo } from '../../utils/timeHelpers'
 import StaffSidebar from '../../components/staff/StaffSidebar'
@@ -138,15 +137,43 @@ export default function StaffDashboard() {
   }
 
   const acceptSOS = async (sosData) => {
+    const hotelCode = userProfile.staffProfile.hotelCode
     setNewSOSAlert(null)
     try {
-      if (!sosData.incidentId) {
-        toast.error('Incident ID missing.')
-        return
+      const sosRef = ref(rtdb, `sos/${hotelCode}/${sosData.roomNumber}`)
+      await update(sosRef, {
+        status: 'assigned',
+        assignedStaffId: currentUser.uid,
+        assignedStaffName: userProfile.name,
+        assignedDesignation: userProfile.staffProfile.designation,
+        acceptedAt: Date.now(),
+      })
+      if (sosData.incidentId) {
+        await updateDoc(doc(db, 'incidents', sosData.incidentId), {
+          'response.assignedStaffId': currentUser.uid,
+          'response.assignedStaffName': userProfile.name,
+          'response.acceptedAt': serverTimestamp(),
+          status: 'assigned',
+          timeline: arrayUnion({
+            event: 'STAFF_ACCEPTED',
+            timestamp: Date.now(),
+            actor: currentUser.uid,
+            actorName: userProfile.name,
+          }),
+        })
+        await updateDoc(doc(db, 'users', currentUser.uid), { 'staffProfile.activeIncidents': arrayUnion(sosData.incidentId) })
+        const presenceRef = ref(rtdb, `staff_presence/${hotelCode}/${currentUser.uid}`)
+        await update(presenceRef, { currentIncident: sosData.incidentId })
+
+        const chatRef = ref(rtdb, `chats/${sosData.incidentId}`)
+        const sysMsg = push(chatRef)
+        await set(sysMsg, {
+          messageId: sysMsg.key,
+          type: 'system_message',
+          message: `${userProfile.name} has accepted this emergency and is on the way.`,
+          timestamp: Date.now(),
+        })
       }
-      const acceptIncidentFn = httpsCallable(functions, 'acceptIncident')
-      await acceptIncidentFn({ incidentId: sosData.incidentId })
-      
       setMyIncident({ ...sosData, status: 'assigned' })
       setAssignmentStep(1)
       setTriggeredSeconds(0)
@@ -154,37 +181,67 @@ export default function StaffDashboard() {
       toast.success(`Responding to Room ${sosData.roomNumber}`)
     } catch (err) {
       console.error('Accept SOS error:', err)
-      toast.error(err.message || 'Failed to accept. Try again.')
+      toast.error('Failed to accept. Try again.')
     }
   }
 
   const markArrived = async () => {
     if (!myIncident) return
+    const hotelCode = userProfile.staffProfile.hotelCode
     try {
-      const markArrivedFn = httpsCallable(functions, 'markArrived')
-      await markArrivedFn({ incidentId: myIncident.incidentId })
+      const sosRef = ref(rtdb, `sos/${hotelCode}/${myIncident.roomNumber}`)
+      await update(sosRef, { status: 'arrived', arrivedAt: Date.now() })
+      if (myIncident.incidentId) {
+        await updateDoc(doc(db, 'incidents', myIncident.incidentId), {
+          'response.arrivedAt': serverTimestamp(),
+          timeline: arrayUnion({ event: 'STAFF_ARRIVED', timestamp: Date.now(), actor: currentUser.uid }),
+        })
+        const chatRef = ref(rtdb, `chats/${myIncident.incidentId}`)
+        const msg = push(chatRef)
+        await set(msg, {
+          messageId: msg.key,
+          type: 'system_message',
+          message: `${userProfile.name} has arrived at Room ${myIncident.roomNumber}.`,
+          timestamp: Date.now(),
+        })
+      }
       setAssignmentStep(2)
       toast.success('Marked as arrived. Guest has been notified.')
-    } catch (err) {
-      console.error('Arrival error:', err)
-      toast.error(err.message || 'Failed to mark arrived')
-    }
+    } catch (err) { toast.error('Failed to mark arrived') }
   }
 
   const resolveIncident = async () => {
     if (!myIncident || !resolveNotes.trim()) return
+    const hotelCode = userProfile.staffProfile.hotelCode
     try {
-      const resolveIncidentFn = httpsCallable(functions, 'resolveIncident')
-      await resolveIncidentFn({
-        incidentId: myIncident.incidentId,
-        resolutionNotes: resolveNotes.trim()
-      })
+      const sosRef = ref(rtdb, `sos/${hotelCode}/${myIncident.roomNumber}`)
+      await remove(sosRef)
+      if (myIncident.incidentId) {
+        await updateDoc(doc(db, 'incidents', myIncident.incidentId), {
+          'response.resolvedAt': serverTimestamp(),
+          'response.resolutionNotes': resolveNotes,
+          'response.resolvedBy': currentUser.uid,
+          status: 'resolved',
+          timeline: arrayUnion({ event: 'RESOLVED', timestamp: Date.now(), actor: currentUser.uid }),
+        })
+        await updateDoc(doc(db, 'users', currentUser.uid), { 'staffProfile.activeIncidents': arrayRemove(myIncident.incidentId) })
+        const presenceRef = ref(rtdb, `staff_presence/${hotelCode}/${currentUser.uid}`)
+        await update(presenceRef, { currentIncident: null })
+        const chatRef = ref(rtdb, `chats/${myIncident.incidentId}`)
+        const msg = push(chatRef)
+        await set(msg, {
+          messageId: msg.key,
+          type: 'system_message',
+          message: `Emergency resolved by ${userProfile.name}. ${resolveNotes}`,
+          timestamp: Date.now(),
+        })
+      }
       setAssignmentStep(3)
       setShowResolveForm(false)
       toast.success('Emergency resolved and recorded!')
     } catch (err) {
       console.error('Resolve error:', err)
-      toast.error(err.message || 'Failed to resolve. Try again.')
+      toast.error('Failed to resolve. Try again.')
     }
   }
 

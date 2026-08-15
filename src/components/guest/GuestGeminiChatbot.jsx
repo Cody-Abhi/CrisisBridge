@@ -1,7 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
 import { useTheme } from '../../contexts/ThemeContext'
-import { httpsCallable } from 'firebase/functions'
-import { functions } from '../../firebase/config'
 
 const AUTO_MESSAGES = {
   fire: '🔥 FIRE ALERT: Stay low. Do NOT use elevators. Move to the nearest staircase exit. If the door handle is hot, do not open it. Help is on the way.',
@@ -39,14 +37,54 @@ export default function GuestGeminiChatbot({ emergencyContext }) {
     setMessages(prev => [...prev, { role: 'user', text: userMsg }])
     setLoading(true)
 
+    const systemInstruction = {
+      role: 'system',
+      parts: [{ text: `You are a hotel safety assistant in Crisis Bridge, a real-time emergency response platform.
+Give calm, clear, step-by-step safety instructions. Use simple language. Always reassure that help is coming.
+${emergencyContext ? `ACTIVE EMERGENCY: Guest triggered a ${emergencyContext.type} alert in room ${emergencyContext.roomNumber}. Help dispatched.` : 'No active emergency.'}
+Keep responses under 80 words. Never ask for personal information.` }]
+    }
+
     try {
-      const guidanceFn = httpsCallable(functions, 'generateSafetyGuidance')
-      const result = await guidanceFn({
-        incidentId: emergencyContext.incidentId,
-        messages: messages.map(m => ({ role: m.role === 'user' ? 'user' : 'model', text: m.text })),
-        userMessage: userMsg
+      const allMsgs = [
+        ...messages.map(m => ({ role: m.role === 'user' ? 'user' : 'model', text: m.text })),
+        { role: 'user', text: userMsg }
+      ]
+      
+      const contents = []
+      allMsgs.forEach(m => {
+        if (contents.length === 0) {
+          if (m.role === 'user') contents.push({ role: 'user', parts: [{ text: m.text }] })
+        } else if (contents[contents.length - 1].role !== m.role) {
+          contents.push({ role: m.role, parts: [{ text: m.text }] })
+        }
       })
-      const reply = result.data
+
+      if (contents.length > 0 && contents[contents.length - 1].role !== 'user') {
+        contents.pop()
+      }
+
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1/models/gemini-1.5-flash:generateContent?key=${import.meta.env.VITE_GEMINI_API_KEY}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            system_instruction: systemInstruction,
+            contents,
+            generationConfig: { temperature: 0.4, maxOutputTokens: 250, topP: 0.8, topK: 40 },
+            safetySettings: [
+              { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_NONE' },
+              { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' },
+              { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_NONE' },
+              { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' }
+            ]
+          })
+        }
+      )
+      const data = await res.json()
+      if (data.error) throw new Error(data.error.message)
+      const reply = data.candidates?.[0]?.content?.parts?.[0]?.text || 'I am specialized in safety guidance. How can I help you stay safe during this event?'
       setMessages(prev => [...prev, { role: 'bot', text: reply }])
     } catch (err) {
       console.error('Chatbot Error:', err)

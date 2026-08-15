@@ -2,6 +2,8 @@ import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import LandingPage         from './pages/Landing'
 import LoginPage           from './pages/auth/Login'
 import SignupPage          from './pages/auth/Signup'
+import ForgotPassword      from './pages/auth/ForgotPassword'
+import ResetPassword       from './pages/auth/ResetPassword'
 import AdminDashboard      from './pages/admin/AdminDashboard'
 import RegisterHotel       from './pages/admin/RegisterHotel'
 import StaffManagement     from './pages/admin/StaffManagement'
@@ -27,12 +29,15 @@ export default function App() {
           <Toaster position="top-right" />
           <Routes>
             {/* Public */}
-            <Route path="/"        element={<LandingPage />} />
-            <Route path="/login"   element={<LoginPage />} />
-            <Route path="/signup"  element={<SignupPage />} />
+            <Route path="/"                 element={<LandingPage />} />
+            <Route path="/login"            element={<LoginPage />} />
+            <Route path="/signup"           element={<SignupPage />} />
+            <Route path="/forgot-password"  element={<ForgotPassword />} />
+            <Route path="/reset-password"   element={<ResetPassword />} />
 
             {/* Admin (protected) */}
             <Route path="/admin/dashboard"      element={<ProtectedRoute role="admin"><AdminDashboard /></ProtectedRoute>} />
+            <Route path="/admin-dashboard"      element={<ProtectedRoute role="admin"><AdminDashboard /></ProtectedRoute>} />
             <Route path="/admin/register-hotel" element={<ProtectedRoute role="admin"><RegisterHotel /></ProtectedRoute>} />
             <Route path="/admin/chat"           element={<ProtectedRoute role="admin"><StaffChat /></ProtectedRoute>} />
             <Route path="/admin/staff"          element={<ProtectedRoute role="admin"><StaffManagement /></ProtectedRoute>} />
@@ -40,6 +45,7 @@ export default function App() {
 
             {/* Staff (protected) */}
             <Route path="/staff/dashboard" element={<ProtectedRoute role="staff"><StaffDashboard /></ProtectedRoute>} />
+            <Route path="/staff-dashboard" element={<ProtectedRoute role="staff"><StaffDashboard /></ProtectedRoute>} />
             <Route path="/staff/pending"   element={<ProtectedRoute role="staff"><StaffPending /></ProtectedRoute>} />
             <Route path="/staff/profile"   element={<ProtectedRoute role="staff"><StaffProfile /></ProtectedRoute>} />
 
@@ -47,6 +53,7 @@ export default function App() {
             <Route path="/guest/mode-select"       element={<ProtectedRoute role="guest"><GuestModeSelect /></ProtectedRoute>} />
             <Route path="/guest/hotel-registration" element={<ProtectedRoute role="guest"><HotelRegistration /></ProtectedRoute>} />
             <Route path="/guest/dashboard"         element={<ProtectedRoute role="guest"><GuestDashboard /></ProtectedRoute>} />
+            <Route path="/guest-dashboard"         element={<ProtectedRoute role="guest"><GuestDashboard /></ProtectedRoute>} />
             <Route path="/guest/history"           element={<ProtectedRoute role="guest"><GuestHistory /></ProtectedRoute>} />
           </Routes>
         </BrowserRouter>
