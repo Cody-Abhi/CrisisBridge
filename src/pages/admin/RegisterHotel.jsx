@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useAuth } from '../../contexts/AuthContext'
 import { db } from '../../firebase/config'
 import { doc, setDoc, updateDoc, serverTimestamp } from 'firebase/firestore'
+import { getFunctions, httpsCallable } from 'firebase/functions'
 import { customAlphabet } from 'nanoid'
 import toast from 'react-hot-toast'
 import { useNavigate } from 'react-router-dom'
@@ -57,12 +58,29 @@ export default function RegisterHotel() {
       const { rooms, floorLayout } = generateRooms(parseInt(formData.floors), parseInt(formData.roomsPerFloor))
 
       // 2. Build Firestore hotel document (matching task_3_admin spec exactly)
-      const hotelDoc = {
-        hotelCode:  code,
-        hotelName:  formData.hotelName,
-        adminId:    currentUser.uid,
-        adminName:  userProfile.name,
-        adminEmail: currentUser.email,
+      const hotelConfigData = {
+        totalFloors:   parseInt(formData.floors),
+        totalRooms:    rooms.length,
+        roomNumbers:   rooms,
+        roomsPerFloor: parseInt(formData.roomsPerFloor),
+        floorLayout:   floorLayout,
+      }
+
+      const emergencyContacts = {
+        fire:      formData.fireNumber      || '101',
+        ambulance: formData.ambulanceNumber || '108',
+        police:    formData.policeNumber    || '100',
+        security:  formData.securityNumber  || '',
+      }
+
+      const functions = getFunctions()
+      const registerHotelCloudFn = httpsCallable(functions, 'registerHotel')
+
+      await registerHotelCloudFn({
+        hotelCode: code,
+        hotelName: formData.hotelName,
+        hotelConfig: hotelConfigData,
+        emergencyContacts,
         address: {
           street:  formData.street,
           city:    formData.city,
@@ -74,40 +92,15 @@ export default function RegisterHotel() {
           email:          formData.email,
           emergencyPhone: formData.emergencyContact,
         },
-        hotelConfig: {
-          totalFloors:   parseInt(formData.floors),
-          totalRooms:    rooms.length,
-          roomNumbers:   rooms,
-          roomsPerFloor: parseInt(formData.roomsPerFloor),
-          floorLayout:   floorLayout,
-        },
-        emergencyNumbers: {
-          fire:      formData.fireNumber      || '101',
-          ambulance: formData.ambulanceNumber || '108',
-          police:    formData.policeNumber    || '100',
-          security:  formData.securityNumber  || '',
-        },
         staffCategories: {
           fire_safety: formData.hasFireSafety,
           medical:     formData.hasMedical,
           security:    formData.hasSecurity,
           general:     formData.hasGeneral,
-        },
-        registeredAt: serverTimestamp(),
-        isActive: true,
-      }
-
-      // 3. Write hotel doc to Firestore
-      await setDoc(doc(db, 'hotels', code), hotelDoc)
-
-      // 4. Update admin's user profile with hotelCode
-      await updateDoc(doc(db, 'users', currentUser.uid), {
-        'adminProfile.hotelCode':         code,
-        'adminProfile.hotelName':         formData.hotelName,
-        'adminProfile.isHotelRegistered': true,
+        }
       })
 
-      // 5. Refresh AuthContext so downstream pages pick up the new hotelCode
+      // 3. Refresh AuthContext so downstream pages pick up the new hotelCode
       await refreshProfile()
 
       setSuccessCode(code)

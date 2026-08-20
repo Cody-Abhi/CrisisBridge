@@ -4,6 +4,7 @@ import { useAuth } from '../../contexts/AuthContext'
 import { db, rtdb } from '../../firebase/config'
 import { doc, getDoc, updateDoc, serverTimestamp, arrayUnion, arrayRemove, collection, query, where, getDocs } from 'firebase/firestore'
 import { ref, set, onValue, off, update, push, remove, onDisconnect } from 'firebase/database'
+import { getFunctions, httpsCallable } from 'firebase/functions'
 import { getEmergency } from '../../utils/emergencyHelpers'
 import { timeAgo } from '../../utils/timeHelpers'
 import StaffSidebar from '../../components/staff/StaffSidebar'
@@ -33,7 +34,9 @@ export default function StaffDashboard() {
   const [sidebarOpen, setSidebarOpen] = useState(false)
 
   const isOnDutyRef = useRef(isOnDuty)
-  isOnDutyRef.current = isOnDuty
+  useEffect(() => {
+    isOnDutyRef.current = isOnDuty
+  }, [isOnDuty])
 
   useEffect(() => {
     const tick = () => setClock(new Date().toLocaleTimeString('en-GB', { hour12: false }))
@@ -140,39 +143,13 @@ export default function StaffDashboard() {
     const hotelCode = userProfile.staffProfile.hotelCode
     setNewSOSAlert(null)
     try {
-      const sosRef = ref(rtdb, `sos/${hotelCode}/${sosData.roomNumber}`)
-      await update(sosRef, {
-        status: 'assigned',
-        assignedStaffId: currentUser.uid,
-        assignedStaffName: userProfile.name,
-        assignedDesignation: userProfile.staffProfile.designation,
-        acceptedAt: Date.now(),
-      })
       if (sosData.incidentId) {
-        await updateDoc(doc(db, 'incidents', sosData.incidentId), {
-          'response.assignedStaffId': currentUser.uid,
-          'response.assignedStaffName': userProfile.name,
-          'response.acceptedAt': serverTimestamp(),
-          status: 'assigned',
-          timeline: arrayUnion({
-            event: 'STAFF_ACCEPTED',
-            timestamp: Date.now(),
-            actor: currentUser.uid,
-            actorName: userProfile.name,
-          }),
-        })
-        await updateDoc(doc(db, 'users', currentUser.uid), { 'staffProfile.activeIncidents': arrayUnion(sosData.incidentId) })
+        const functions = getFunctions()
+        const acceptSOSFn = httpsCallable(functions, 'acceptSOS')
+        await acceptSOSFn({ incidentId: sosData.incidentId })
+
         const presenceRef = ref(rtdb, `staff_presence/${hotelCode}/${currentUser.uid}`)
         await update(presenceRef, { currentIncident: sosData.incidentId })
-
-        const chatRef = ref(rtdb, `chats/${sosData.incidentId}`)
-        const sysMsg = push(chatRef)
-        await set(sysMsg, {
-          messageId: sysMsg.key,
-          type: 'system_message',
-          message: `${userProfile.name} has accepted this emergency and is on the way.`,
-          timestamp: Date.now(),
-        })
       }
       setMyIncident({ ...sosData, status: 'assigned' })
       setAssignmentStep(1)
@@ -189,21 +166,10 @@ export default function StaffDashboard() {
     if (!myIncident) return
     const hotelCode = userProfile.staffProfile.hotelCode
     try {
-      const sosRef = ref(rtdb, `sos/${hotelCode}/${myIncident.roomNumber}`)
-      await update(sosRef, { status: 'arrived', arrivedAt: Date.now() })
       if (myIncident.incidentId) {
-        await updateDoc(doc(db, 'incidents', myIncident.incidentId), {
-          'response.arrivedAt': serverTimestamp(),
-          timeline: arrayUnion({ event: 'STAFF_ARRIVED', timestamp: Date.now(), actor: currentUser.uid }),
-        })
-        const chatRef = ref(rtdb, `chats/${myIncident.incidentId}`)
-        const msg = push(chatRef)
-        await set(msg, {
-          messageId: msg.key,
-          type: 'system_message',
-          message: `${userProfile.name} has arrived at Room ${myIncident.roomNumber}.`,
-          timestamp: Date.now(),
-        })
+        const functions = getFunctions()
+        const arriveSOSFn = httpsCallable(functions, 'arriveSOS')
+        await arriveSOSFn({ incidentId: myIncident.incidentId })
       }
       setAssignmentStep(2)
       toast.success('Marked as arrived. Guest has been notified.')
@@ -214,27 +180,13 @@ export default function StaffDashboard() {
     if (!myIncident || !resolveNotes.trim()) return
     const hotelCode = userProfile.staffProfile.hotelCode
     try {
-      const sosRef = ref(rtdb, `sos/${hotelCode}/${myIncident.roomNumber}`)
-      await remove(sosRef)
       if (myIncident.incidentId) {
-        await updateDoc(doc(db, 'incidents', myIncident.incidentId), {
-          'response.resolvedAt': serverTimestamp(),
-          'response.resolutionNotes': resolveNotes,
-          'response.resolvedBy': currentUser.uid,
-          status: 'resolved',
-          timeline: arrayUnion({ event: 'RESOLVED', timestamp: Date.now(), actor: currentUser.uid }),
-        })
-        await updateDoc(doc(db, 'users', currentUser.uid), { 'staffProfile.activeIncidents': arrayRemove(myIncident.incidentId) })
+        const functions = getFunctions()
+        const resolveSOSByStaffFn = httpsCallable(functions, 'resolveSOSByStaff')
+        await resolveSOSByStaffFn({ incidentId: myIncident.incidentId, notes: resolveNotes })
+
         const presenceRef = ref(rtdb, `staff_presence/${hotelCode}/${currentUser.uid}`)
         await update(presenceRef, { currentIncident: null })
-        const chatRef = ref(rtdb, `chats/${myIncident.incidentId}`)
-        const msg = push(chatRef)
-        await set(msg, {
-          messageId: msg.key,
-          type: 'system_message',
-          message: `Emergency resolved by ${userProfile.name}. ${resolveNotes}`,
-          timestamp: Date.now(),
-        })
       }
       setAssignmentStep(3)
       setShowResolveForm(false)
