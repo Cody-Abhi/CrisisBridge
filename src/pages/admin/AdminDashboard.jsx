@@ -4,6 +4,7 @@ import { useTheme } from '../../contexts/ThemeContext'
 import { db, rtdb } from '../../firebase/config'
 import { doc, getDoc, collection, query, where, onSnapshot, updateDoc, arrayUnion, serverTimestamp } from 'firebase/firestore'
 import { ref, onValue, remove } from 'firebase/database'
+import { getFunctions, httpsCallable } from 'firebase/functions'
 import { pushChatMessage } from '../../firebase/realtime'
 import ChatWindow from '../../components/chat/ChatWindow'
 import AdminSidebar from '../../components/layout/AdminSidebar'
@@ -130,41 +131,17 @@ export default function AdminDashboard() {
 
   const handleResolve = async (sosData) => {
     const incidentDocId = sosData.firestoreIncidentId || sosData.incidentId
-    const resolvedByName = userProfile?.name || 'Admin'
-    const resolutionNote = 'Resolved from the admin dashboard.'
 
     try {
-      if (incidentDocId) {
-        await updateDoc(doc(db, 'incidents', incidentDocId), {
-          status: 'resolved',
-          resolvedAt: serverTimestamp(),
-          resolvedBy: currentUser.uid,
-          resolutionNotes: resolutionNote,
-          'response.resolvedAt': serverTimestamp(),
-          'response.resolvedBy': currentUser.uid,
-          'response.resolvedByName': resolvedByName,
-          'response.resolutionNotes': resolutionNote,
-          timeline: arrayUnion({
-            event: 'ADMIN_RESOLVED',
-            timestamp: Date.now(),
-            actor: currentUser.uid,
-            actorName: resolvedByName,
-            note: resolutionNote,
-          }),
-        })
+      const functions = getFunctions()
+      const resolveSOSByAdminFn = httpsCallable(functions, 'resolveSOSByAdmin')
 
-        try {
-          await pushChatMessage(incidentDocId, {
-            type: 'system_message',
-            message: `Emergency resolved by ${resolvedByName}. ${resolutionNote}`,
-            timestamp: Date.now(),
-          })
-        } catch (chatError) {
-          console.warn('Failed to post admin resolution message:', chatError)
-        }
-      }
+      await resolveSOSByAdminFn({
+        incidentId: incidentDocId,
+        roomKey: sosData.roomKey,
+        roomNumber: sosData.roomNumber
+      })
 
-      await remove(ref(rtdb, `sos/${hotelCode}/${sosData.roomKey || sosData.roomNumber}`))
       if (openChatId === sosData.incidentId) setOpenChatId(null)
       toast.success(`Incident in Room ${sosData.roomNumber} resolved.`)
     } catch (err) {

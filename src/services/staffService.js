@@ -1,9 +1,8 @@
 // src/services/staffService.js
-// Staff presence listeners and admin staff-management functions using direct Firestore client writes
+// Staff presence listeners and admin staff-management functions using Cloud Functions
 
 import { listenStaffPresence } from '../firebase/realtime'
-import { doc, updateDoc, serverTimestamp } from 'firebase/firestore'
-import { db, auth } from '../firebase/config'
+import { getFunctions, httpsCallable } from 'firebase/functions'
 
 /**
  * Subscribe to all staff presence for a hotel.
@@ -15,52 +14,30 @@ export const subscribeToStaffPresence = (hotelCode, callback) =>
 
 /**
  * Approve a pending staff member.
- * Direct Firestore update.
+ * Calls cloud function.
  */
 export const approveStaff = async (staffId) => {
-  const staffDocRef = doc(db, 'users', staffId)
-  await updateDoc(staffDocRef, {
-    'staffProfile.isApproved': true,
-    'staffProfile.approvedBy': auth.currentUser.uid,
-    'staffProfile.approvedAt': serverTimestamp(),
-  })
-  await updateDoc(doc(db, 'staff_requests', staffId), {
-    status: 'approved',
-    approvedBy: auth.currentUser.uid,
-    approvedAt: serverTimestamp(),
-  })
+  const functions = getFunctions()
+  const approveStaffFn = httpsCallable(functions, 'approveStaff')
+  await approveStaffFn({ staffId })
 }
 
 /**
  * Reject a pending staff request.
- * Direct Firestore update.
+ * Calls cloud function.
  */
 export const rejectStaff = async (staffId) => {
-  const staffDocRef = doc(db, 'users', staffId)
-  await updateDoc(staffDocRef, {
-    'staffProfile.isApproved': false,
-    'staffProfile.approvedBy': null,
-    'staffProfile.approvedAt': null,
-    'staffProfile.rejectedAt': serverTimestamp(),
-  })
-  await updateDoc(doc(db, 'staff_requests', staffId), {
-    status: 'rejected',
-    rejectedBy: auth.currentUser.uid,
-    rejectedAt: serverTimestamp(),
-  })
+  const functions = getFunctions()
+  const rejectStaffFn = httpsCallable(functions, 'rejectStaff')
+  await rejectStaffFn({ staffId })
 }
 
 /**
  * Revoke approved staff access.
- * Direct Firestore update.
+ * Calls cloud function.
  */
 export const revokeStaff = async (staffId) => {
-  await updateDoc(doc(db, 'users', staffId), {
-    'staffProfile.isApproved': false,
-    'staffProfile.revokedAt': serverTimestamp(),
-  })
-  await updateDoc(doc(db, 'staff_requests', staffId), {
-    status: 'revoked',
-    revokedAt: serverTimestamp(),
-  })
+  const functions = getFunctions()
+  const revokeStaffFn = httpsCallable(functions, 'revokeStaff')
+  await revokeStaffFn({ staffId })
 }
